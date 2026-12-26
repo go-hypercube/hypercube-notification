@@ -1,0 +1,501 @@
+name: Notification tests and lint
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+concurrency:
+  group: notification-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    working-directory: hypercube-notification
+jobs:
+  approval:
+    name: Approve CI
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.event_name == 'pull_request' && github.event.action != 'opened' && 'ci-review' || 'ci-auto' }}
+    steps:
+      - run: echo "CI approved for this revision."
+        working-directory: .
+  unit:
+    needs: approval
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: hypercube-notification
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/go-hypercube
+          path: go-hypercube
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-mail
+          path: hypercube-mail
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-sms
+          path: hypercube-sms
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-broadcast
+          path: hypercube-broadcast
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-queue-memory
+          path: hypercube-queue-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-queue-sql
+          path: hypercube-queue-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-cache-memory
+          path: hypercube-cache-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-auth
+          path: hypercube-auth
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-memory
+          path: hypercube-ratelimiter-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-sql
+          path: hypercube-ratelimiter-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-redis
+          path: hypercube-ratelimiter-redis
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-valkey
+          path: hypercube-ratelimiter-valkey
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-broadcast-memory
+          path: hypercube-broadcast-memory
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: hypercube-notification/go.sum
+      - name: Verify unit
+        run: |
+          make test
+  race:
+    needs: approval
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: hypercube-notification
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/go-hypercube
+          path: go-hypercube
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-mail
+          path: hypercube-mail
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-sms
+          path: hypercube-sms
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-broadcast
+          path: hypercube-broadcast
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-queue-memory
+          path: hypercube-queue-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-queue-sql
+          path: hypercube-queue-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-cache-memory
+          path: hypercube-cache-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-auth
+          path: hypercube-auth
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-memory
+          path: hypercube-ratelimiter-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-sql
+          path: hypercube-ratelimiter-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-redis
+          path: hypercube-ratelimiter-redis
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-valkey
+          path: hypercube-ratelimiter-valkey
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-broadcast-memory
+          path: hypercube-broadcast-memory
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: hypercube-notification/go.sum
+      - name: Verify race
+        run: |
+          go test -race -count=1 -timeout=5m ./...
+  recovery:
+    needs: approval
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: hypercube-notification
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/go-hypercube
+          path: go-hypercube
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-mail
+          path: hypercube-mail
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-sms
+          path: hypercube-sms
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-broadcast
+          path: hypercube-broadcast
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-queue-memory
+          path: hypercube-queue-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-queue-sql
+          path: hypercube-queue-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-cache-memory
+          path: hypercube-cache-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-auth
+          path: hypercube-auth
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-memory
+          path: hypercube-ratelimiter-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-sql
+          path: hypercube-ratelimiter-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-redis
+          path: hypercube-ratelimiter-redis
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-valkey
+          path: hypercube-ratelimiter-valkey
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-broadcast-memory
+          path: hypercube-broadcast-memory
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: hypercube-notification/go.sum
+      - name: Verify recovery
+        run: |
+          go test -race -count=1 -timeout=5m -run 'TestEncryptedPersistentQueueRecovery|TestSettlementVisibilityRedelivery|TestPlaintextProtectedJobRejected|TestExpiryBetweenWorkerAttempts' ./...
+  store:
+    needs: approval
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: notification_test
+          POSTGRES_USER: hypercube
+          POSTGRES_PASSWORD: localtest
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U hypercube -d notification_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: notification_test
+          MYSQL_USER: hypercube
+          MYSQL_PASSWORD: localtest
+          MYSQL_ROOT_PASSWORD: localroot
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost -plocalroot"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      NOTIFICATION_REQUIRE_SQL: '1'
+      POSTGRES_DSN: postgres://hypercube:localtest@127.0.0.1:5432/notification_test?sslmode=disable
+      MYSQL_DSN: hypercube:localtest@tcp(127.0.0.1:3306)/notification_test?parseTime=true&loc=UTC
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: hypercube-notification
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/go-hypercube
+          path: go-hypercube
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-mail
+          path: hypercube-mail
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-sms
+          path: hypercube-sms
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-broadcast
+          path: hypercube-broadcast
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-queue-memory
+          path: hypercube-queue-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-queue-sql
+          path: hypercube-queue-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-cache-memory
+          path: hypercube-cache-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-auth
+          path: hypercube-auth
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-memory
+          path: hypercube-ratelimiter-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-sql
+          path: hypercube-ratelimiter-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-redis
+          path: hypercube-ratelimiter-redis
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-valkey
+          path: hypercube-ratelimiter-valkey
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-broadcast-memory
+          path: hypercube-broadcast-memory
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: hypercube-notification/go.sum
+      - name: Verify store
+        run: |
+          go test -race -count=1 -timeout=5m -run TestStoreConformance ./...
+  auth:
+    needs: approval
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: notification_test
+          POSTGRES_USER: hypercube
+          POSTGRES_PASSWORD: localtest
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U hypercube -d notification_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: notification_test
+          MYSQL_USER: hypercube
+          MYSQL_PASSWORD: localtest
+          MYSQL_ROOT_PASSWORD: localroot
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost -plocalroot"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      redis:
+        image: redis:8
+        ports: ['6379:6379']
+      valkey:
+        image: valkey/valkey:9.2
+        ports: ['6380:6379']
+    env:
+      NOTIFICATION_REQUIRE_SQL: '1'
+      POSTGRES_DSN: postgres://hypercube:localtest@127.0.0.1:5432/notification_test?sslmode=disable
+      MYSQL_DSN: hypercube:localtest@tcp(127.0.0.1:3306)/notification_test?parseTime=true&loc=UTC
+      REDIS_ADDR: 127.0.0.1:6379
+      VALKEY_ADDR: 127.0.0.1:6380
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: hypercube-notification
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/go-hypercube
+          path: go-hypercube
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-mail
+          path: hypercube-mail
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-sms
+          path: hypercube-sms
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-broadcast
+          path: hypercube-broadcast
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-queue-memory
+          path: hypercube-queue-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-queue-sql
+          path: hypercube-queue-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-cache-memory
+          path: hypercube-cache-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-auth
+          path: hypercube-auth
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-memory
+          path: hypercube-ratelimiter-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-sql
+          path: hypercube-ratelimiter-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-redis
+          path: hypercube-ratelimiter-redis
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-valkey
+          path: hypercube-ratelimiter-valkey
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-broadcast-memory
+          path: hypercube-broadcast-memory
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: hypercube-notification/go.sum
+      - name: Verify auth
+        run: |
+          make -C ../hypercube-auth test
+  lint:
+    needs: approval
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: hypercube-notification
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/go-hypercube
+          path: go-hypercube
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-mail
+          path: hypercube-mail
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-sms
+          path: hypercube-sms
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-broadcast
+          path: hypercube-broadcast
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-queue-memory
+          path: hypercube-queue-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-queue-sql
+          path: hypercube-queue-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-cache-memory
+          path: hypercube-cache-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-auth
+          path: hypercube-auth
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-memory
+          path: hypercube-ratelimiter-memory
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-sql
+          path: hypercube-ratelimiter-sql
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-redis
+          path: hypercube-ratelimiter-redis
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-ratelimiter-valkey
+          path: hypercube-ratelimiter-valkey
+      - uses: actions/checkout@v7
+        with:
+          repository: go-hypercube/hypercube-broadcast-memory
+          path: hypercube-broadcast-memory
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: hypercube-notification/go.sum
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          working-directory: hypercube-notification
+      - name: Verify lint
+        run: |
+          make fmt
+          git diff --exit-code
+          make lint
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+          go mod verify
+          go list -mod=readonly -deps ./...
+  ci:
+    name: CI
+    if: ${{ always() }}
+    needs: [approval, unit, race, store, recovery, auth, lint]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Require every job
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: echo "$RESULTS" | jq -e 'all(.[]; .result == "success")'

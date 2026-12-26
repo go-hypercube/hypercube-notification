@@ -1,0 +1,35 @@
+# Notification
+
+`github.com/go-hypercube/hypercube-notification`, package `notification`, prepares independently rendered snapshots for immediate delivery or encrypted core jobs. Applications implement `Notification.Type`, `Notification.Channels`, and the selected typed builders. Register replaceable adapters under unique channel IDs; workers need adapters, never application notification factories. See [compiling examples](examples/examples.go).
+
+`SendNow` attempts selected pairs once in recipient/channel order. `Queue` renders synchronously, dispatches an encrypted job per pair and reports enqueue outcomes. `Send` chooses queueing only for a `Queueable` returning true. Missing destinations, suppression and expiry are intentional outcomes. Independent failures do not block siblings; inspect ordered `Report.Results` and `errors.Is(err, ErrPartialFailure)`. Reports are detached invocation results, not a persistent delivery ledger. `sent` records provider acknowledgment rather than end-recipient receipt.
+
+Recipients adapt any application model. `Recipient.Data` is builder input only. Identity is the exact `(Kind, ID)` pair; include tenant distinctions in that identity. External delivery supports `OnDemand` recipients; database delivery skips them. Duplicate nonzero keys are rejected before effects. Locale preference is recipient, context, then translator default. Template locale must agree with the resolved locale.
+
+Snapshots include final senders, destinations, rendered mail, headers, attachments and completed event metadata. Immediate execution consumes the serialized snapshot as well. The default cap is 32 MiB including JSON/base64 expansion; account separately for encryption/backend overhead. Services borrow dependencies, start no goroutines, and bound preparation, dispatch and delivery independently to ten seconds by default. Collaborators must honor cancellation and support concurrent use.
+
+## Queue integration
+
+Enable `QueueOptions.Enabled`, inject a framework dispatcher, and register every `service.Jobs()` in that dispatcher's namespace before dispatch. Registration requires configured existing `JOB_PAYLOAD_*` settings or a core payload protector. No keys are generated here. The plugin inherits its host's scoped dispatcher, translator and event client and binds `*Service` and `Sender`.
+
+Start existing host workers for each configured queue, under application-owned cancellation and shutdown. Jobs use `ChannelQueues[channel]`, then `QueueName`, then `notifications`. Dispatch options support delay and visibility only. The registered visibility default is two minutes. Core's default policy allows five attempts with exponential backoff. Only known transient failures authorize automatic retry. Uncertain submissions, including combined SMS/broadcast uncertainty and retryable flags, immediately enter encrypted dead letters. Operators may explicitly redrive after reviewing duplicate risk. Enqueue errors without proven nonacceptance are `enqueue_uncertain`; never automatically resubmit them. No dynamic Retry-After scheduling is promised.
+
+Expiry is checked at preparation and each worker attempt. It does not revoke accepted submissions. Database and broadcast are independent: `inbox_id` is correlation, not proof of insertion. Consumers must tolerate publication before insertion. Stable delivery IDs survive restarts/retries/redrive; a new public call creates new IDs. External effects are at least once under recovery, with no exactly-once or cross-channel transaction guarantee.
+
+## Inbox
+
+Use `Migrations(dialect)` through the existing migration runner and construct `NewSQLStore`. The plugin's `DatabaseInbox` option adds a database channel and binds `Store`; only its default SQL store contributes migrations. Inject a custom `Store` to replace persistence. Every operation requires an application-authorized complete recipient key. There is no auth dependency or authorization policy in this module.
+
+Insertion verifies a fingerprint without overwriting immutable content or read state. Delete clears JSON and preserves a tombstone/fingerprint; redelivery cannot resurrect entries. No tombstone purge runs automatically. Listing uses descending `(created_at, id)` keyset cursors bound to recipient/filter; default 50, maximum 200. Pagination is not a historical snapshot. MarkRead preserves the first timestamp until MarkUnread. MarkAllRead affects visible unread rows covered by its statement.
+
+Slack captures secret webhook URLs in encrypted snapshots and exposes only text, blocks and thread timestamp, following [Slack's incoming-webhook contract](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/). Its client disables redirects, permits Slack HTTPS hosts only, and bounds response inspection to 32 KiB. Production observations and printable aggregate errors exclude destinations, content and provider errors. Diagnostic causes remain available through `errors.Is`/`errors.As`; do not log unwrapped causes indiscriminately. `notificationtest.Recorder` intentionally retains independent prepared payload copies for tests and records failures too.
+
+Configuration reads only explicit `NOTIFICATION_TIMEOUT`, `NOTIFICATION_MAX_SNAPSHOT_BYTES`, `NOTIFICATION_QUEUE_ENABLED`, `NOTIFICATION_QUEUE_NAME`, and `NOTIFICATION_VISIBILITY_TIMEOUT`; typed options supply dependencies, channel queues and retry policy. Missing settings preserve defaults/base values, and invalid explicit settings fail.
+
+## Auth seam
+
+A later integration may adapt `auth.Options.Sender` / `auth.Sender.Send(context.Context, auth.Message)`. This module adds no such adapter and leaves auth delivery ownership, catalogs, codes, workflows and authorization unchanged.
+
+## Verification
+
+Run `go mod tidy`, `make fmt`, `make test`, `go test -race ./...`, `make lint`, `go mod verify`, and `go list -mod=readonly -deps ./...`. Store conformance uses SQLite plus `POSTGRES_DSN` and `MYSQL_DSN`; `NOTIFICATION_REQUIRE_SQL=1` makes absent integration services fail. Use dedicated databases. The workspace integration runner includes this module and supplies its dedicated service settings.
