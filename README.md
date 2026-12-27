@@ -28,8 +28,32 @@ Configuration reads only explicit `NOTIFICATION_TIMEOUT`, `NOTIFICATION_MAX_SNAP
 
 ## Auth seam
 
-A later integration may adapt `auth.Options.Sender` / `auth.Sender.Send(context.Context, auth.Message)`. This module adds no such adapter and leaves auth delivery ownership, catalogs, codes, workflows and authorization unchanged.
+Auth injects `*notification.Service` through its `NotificationQueue` contract, or
+resolves the notification plugin during registration. Auth owns content, catalogs,
+codes, destinations, and flow decisions; notification owns prepared encrypted
+snapshots, submission, delivery, retries, and delivery observations. Auth selects
+one on-demand mail/SMS recipient and uses queued no-op snapshots for existing
+registration and ineligible recovery branches. Notification has no auth dependency.
 
 ## Verification
 
 Run `go mod tidy`, `make fmt`, `make test`, `go test -race ./...`, `make lint`, `go mod verify`, and `go list -mod=readonly -deps ./...`. Store conformance uses SQLite plus `POSTGRES_DSN` and `MYSQL_DSN`; `NOTIFICATION_REQUIRE_SQL=1` makes absent integration services fail. Use dedicated databases. The workspace integration runner includes this module and supplies its dedicated service settings.
+
+## Queue readiness and no-op delivery
+
+`Service.ValidateQueue(channels...)` performs no I/O. It requires enabled queueing,
+a dispatcher implementing `job.DispatchValidator`, registered encrypted jobs, and
+channels implementing `QueueChannelValidator`. Built-in mail/SMS adapters validate
+their default sender and transport; `notificationtest.Recorder` forwards readiness.
+This validates configuration, not provider connectivity or worker availability.
+
+`Queue` accepts `SendOptions{Noop: true}`: routing, rendering, validation, encrypted
+snapshot submission, queue choice, and enqueue classification stay the same.
+Workers acknowledge no-op snapshots with `StatusSuppressed`/`ReasonSuppressed`
+without calling the provider. `SendNow` rejects this option before effects.
+Suppressor behavior is unchanged.
+
+Snapshot schema 2 requires `disposition: "deliver"` or `"noop"`. Missing/unknown
+dispositions and other versions are rejected before provider calls. Coordinate
+producer/worker upgrades and recreate version-1 development jobs; no migration or
+automatic replay is provided. Original expiry is checked on every worker attempt.

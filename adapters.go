@@ -295,3 +295,25 @@ func (c *broadcastChannel) Deliver(ctx context.Context, d Delivery, p json.RawMe
 		return channelFailure(ErrSubmissionUncertain, err)
 	}
 }
+
+// ValidateQueuedDelivery checks the default mail sender and transport without rendering or I/O.
+func (c *mailChannel) ValidateQueuedDelivery() error {
+	if nilValue(c.options.Transport) {
+		return ErrInvalidOptions
+	}
+	if err := (mail.Message{From: c.options.From, To: []mail.Address{{Address: "validation@example.com"}}, Text: "validation"}).Validate(); err != nil {
+		return channelFailure(ErrInvalidOptions, err)
+	}
+	return nil
+}
+
+// ValidateQueuedDelivery checks the default SMS sender and transport without rendering or I/O.
+func (c *smsChannel) ValidateQueuedDelivery() error {
+	if nilValue(c.options.Transport) {
+		return ErrInvalidOptions
+	}
+	if err := (sms.Message{From: c.options.From, To: "+123456789", Body: "validation"}).Validate(); err != nil {
+		return channelFailure(ErrInvalidOptions, err)
+	}
+	return nil
+}

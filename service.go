@@ -29,6 +29,8 @@ type Service struct {
 type snapshot struct {
 	// Version selects the envelope schema.
 	Version int `json:"version"`
+	// Disposition selects delivery or provider-free acknowledgment.
+	Disposition string `json:"disposition"`
 	// Delivery contains stable correlation metadata.
 	Delivery Delivery `json:"delivery"`
 	// Payload contains channel-owned versioned JSON.
@@ -105,6 +107,9 @@ func (s *Service) Send(ctx context.Context, n Notification, r []Recipient, o Sen
 
 // SendNow prepares and synchronously attempts every selected pair once.
 func (s *Service) SendNow(ctx context.Context, n Notification, r []Recipient, o SendOptions) (Report, error) {
+	if o.Noop {
+		return Report{}, ErrInvalidOptions
+	}
 	return s.send(ctx, n, r, o, false)
 }
 
@@ -227,7 +232,14 @@ func (s *Service) attempt(ctx context.Context, n Notification, r Recipient, inde
 	s.observe(ctx, result, event.Started)
 	preparing := true
 	defer func() {
-		if preparing {
+		if recover() != nil {
+			kind := FailurePermanent
+			if result.Phase == PhaseEnqueue {
+				kind = FailureUncertain
+			}
+			result = s.failure(index, d, result.Phase, ErrRejected, kind)
+		}
+		if preparing || queued {
 			s.observe(ctx, result, event.Completed)
 		}
 	}()
@@ -244,6 +256,7 @@ func (s *Service) attempt(ctx context.Context, n Notification, r Recipient, inde
 		return s.failure(index, d, PhasePrepare, ErrUnknownChannel, FailurePermanent)
 	}
 	prep, cancel := context.WithTimeout(ctx, s.options.Timeout)
+	defer cancel()
 	if suppressor, ok := n.(Suppressor); ok {
 		yes, err := suppressor.ShouldSend(prep, r, d.Channel)
 		if err != nil {
@@ -283,7 +296,11 @@ func (s *Service) attempt(ctx context.Context, n Notification, r Recipient, inde
 	if err != nil {
 		return s.failure(index, d, PhasePrepare, err, FailurePermanent)
 	}
-	encoded, err := json.Marshal(snapshot{Version: 1, Delivery: d, Payload: payload})
+	disposition := "deliver"
+	if o.Noop {
+		disposition = "noop"
+	}
+	encoded, err := json.Marshal(snapshot{Version: 2, Disposition: disposition, Delivery: d, Payload: payload})
 	if err != nil || !utf8.Valid(payload) || !json.Valid(payload) {
 		return s.failure(index, d, PhasePrepare, ErrInvalidSnapshot, FailurePermanent)
 	}
@@ -293,7 +310,6 @@ func (s *Service) attempt(ctx context.Context, n Notification, r Recipient, inde
 	s.observe(ctx, result, event.Completed)
 	preparing = false
 	if queued {
-		defer func() { s.observe(ctx, result, event.Completed) }()
 		result.Phase = PhaseEnqueue
 		s.observe(ctx, result, event.Started)
 		call, stop := context.WithTimeout(ctx, s.options.Timeout)
@@ -307,7 +323,7 @@ func (s *Service) attempt(ctx context.Context, n Notification, r Recipient, inde
 			return result
 		}
 		if err := s.options.Dispatcher.Dispatch(call, "deliver."+string(d.Channel), encoded, o.Dispatch); err != nil {
-			if errors.Is(err, job.ErrDispatchUnavailable) {
+			if errors.Is(err, job.ErrDispatchUnavailable) && !errors.Is(err, ErrSubmissionUncertain) && !errors.Is(err, job.ErrDispatchUncertain) {
 				return s.failure(index, d, PhaseEnqueue, errors.Join(ErrQueueUnavailable, err), FailurePermanent)
 			}
 			return s.failure(index, d, PhaseEnqueue, err, FailureUncertain)
@@ -321,13 +337,18 @@ func (s *Service) attempt(ctx context.Context, n Notification, r Recipient, inde
 // execute validates serialized envelopes identically for immediate calls and workers.
 func (s *Service) execute(ctx context.Context, index int, id ChannelID, encoded []byte) (result Result) {
 	var snap snapshot
-	if len(encoded) > s.options.MaxSnapshotBytes || !utf8.Valid(encoded) || json.Unmarshal(encoded, &snap) != nil || snap.Version != 1 || snap.Delivery.Channel != id || safeID(snap.Delivery.ID) == "invalid" || safeID(snap.Delivery.NotificationID) == "invalid" || !validName(snap.Delivery.Type, 128) || !validRecipientKey(snap.Delivery.Recipient) || snap.Delivery.CreatedAt.IsZero() || !json.Valid(snap.Payload) {
+	if len(encoded) > s.options.MaxSnapshotBytes || !utf8.Valid(encoded) || json.Unmarshal(encoded, &snap) != nil || snap.Version != 2 || (snap.Disposition != "deliver" && snap.Disposition != "noop") || snap.Delivery.Channel != id || safeID(snap.Delivery.ID) == "invalid" || safeID(snap.Delivery.NotificationID) == "invalid" || !validName(snap.Delivery.Type, 128) || !validRecipientKey(snap.Delivery.Recipient) || snap.Delivery.CreatedAt.IsZero() || !json.Valid(snap.Payload) {
 		return s.failure(index, Delivery{}, PhaseDeliver, ErrInvalidSnapshot, FailurePermanent)
 	}
 	d := snap.Delivery
 	result = Result{RecipientIndex: index, Delivery: d, Phase: PhaseDeliver}
 	s.observe(ctx, result, event.Started)
 	defer func() { s.observe(ctx, result, event.Completed) }()
+	defer func() {
+		if recover() != nil {
+			result = s.failure(index, d, PhaseDeliver, ErrSubmissionUncertain, FailureUncertain)
+		}
+	}()
 	if s.expired(d) {
 		result.Status = StatusExpired
 		result.Reason = ReasonExpired
@@ -341,6 +362,11 @@ func (s *Service) execute(ctx context.Context, index int, id ChannelID, encoded 
 	c := s.channels[id]
 	if c == nil {
 		return s.failure(index, d, PhaseDeliver, ErrUnknownChannel, FailurePermanent)
+	}
+	if snap.Disposition == "noop" {
+		result.Status = StatusSuppressed
+		result.Reason = ReasonSuppressed
+		return result
 	}
 	err := c.Deliver(call, d, snap.Payload)
 	switch {
@@ -385,4 +411,32 @@ func classify(err error) FailureKind {
 		return FailureTransient
 	}
 	return FailureUncertain
+}
+
+// ValidateQueue checks required channel and encrypted scoped dispatch readiness without I/O.
+func (s *Service) ValidateQueue(channels ...ChannelID) error {
+	if !s.options.Queue.Enabled || nilValue(s.options.Dispatcher) {
+		return ErrQueueUnavailable
+	}
+	validator, ok := s.options.Dispatcher.(job.DispatchValidator)
+	if !ok || nilValue(validator) {
+		return ErrQueueUnavailable
+	}
+	for _, id := range channels {
+		c := s.channels[id]
+		if nilValue(c) {
+			return errors.Join(ErrQueueUnavailable, ErrUnknownChannel)
+		}
+		readiness, ok := c.(QueueChannelValidator)
+		if !ok {
+			return errors.Join(ErrQueueUnavailable, ErrInvalidOptions)
+		}
+		if err := readiness.ValidateQueuedDelivery(); err != nil {
+			return channelFailure(ErrQueueUnavailable, err)
+		}
+		if err := validator.ValidateDispatch("deliver."+string(id), job.DispatchRequirements{PayloadEncryption: true}); err != nil {
+			return channelFailure(ErrQueueUnavailable, err)
+		}
+	}
+	return nil
 }
