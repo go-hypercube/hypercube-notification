@@ -18,6 +18,7 @@ import (
 	"github.com/go-hypercube/go-hypercube/config"
 	"github.com/go-hypercube/go-hypercube/database"
 	"github.com/go-hypercube/go-hypercube/event"
+	"github.com/go-hypercube/go-hypercube/job"
 	"github.com/go-hypercube/go-hypercube/job/payload"
 	"github.com/go-hypercube/go-hypercube/queue"
 	sqlqueue "github.com/go-hypercube/hypercube-queue-sql"
@@ -35,6 +36,8 @@ type (
 		calls atomic.Int64
 		// fail scripts submission classification.
 		fail error
+		// after cancels the worker while a provider outcome is being returned.
+		after func()
 	}
 )
 
@@ -42,8 +45,8 @@ type (
 func (*recoveryChannel) ID() ChannelID { return "recovery" }
 
 // Prepare captures secret fixture JSON only in encrypted payloads.
-func (*recoveryChannel) Prepare(context.Context, Notification, Recipient, Delivery) (json.RawMessage, error) {
-	return json.RawMessage(`{"version":1,"secret":"SECRET_QUEUE_FIXTURE"}`), nil
+func (*recoveryChannel) Prepare(_ context.Context, _ Notification, r Recipient, _ Delivery) (json.RawMessage, error) {
+	return json.Marshal(map[string]any{"version": 1, "secret": "SECRET_QUEUE_FIXTURE", "destination": r.Routes.SMS})
 }
 
 // Deliver returns a scripted failure on the first attempt, then acknowledges.
@@ -52,6 +55,9 @@ func (c *recoveryChannel) Deliver(_ context.Context, _ Delivery, p json.RawMessa
 		return ErrRejected
 	}
 	if c.calls.Add(1) == 1 {
+		if c.after != nil {
+			c.after()
+		}
 		return c.fail
 	}
 	return nil
@@ -74,7 +80,16 @@ func TestEncryptedPersistentQueueRecovery(t *testing.T) {
 		calls   int
 		dead    bool
 		noop    bool
-	}{{"success", nil, 1, false, false}, {"transient", ErrTransient, 2, false, false}, {"permanent", ErrRejected, 1, true, false}, {"uncertain", errors.Join(ErrTransient, ErrSubmissionUncertain), 1, true, false}, {"noop", nil, 0, false, true}} {
+		cancel  bool
+	}{
+		{name: "success", calls: 1},
+		{name: "transient", failure: ErrTransient, calls: 2},
+		{name: "permanent", failure: ErrRejected, calls: 1, dead: true},
+		{name: "uncertain", failure: errors.Join(ErrTransient, ErrSubmissionUncertain), calls: 1, dead: true},
+		{name: "success-canceled", calls: 1, cancel: true},
+		{name: "uncertain-canceled", failure: errors.Join(ErrTransient, ErrSubmissionUncertain), calls: 1, dead: true, cancel: true},
+		{name: "noop", noop: true},
+	} {
 		t.Run(v.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "queue.sqlite")
 			oldKey := bytes.Repeat([]byte{7}, 32)
@@ -145,8 +160,11 @@ func TestEncryptedPersistentQueueRecovery(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
+			if v.cancel {
+				c.after = cancel
+			}
 			settled := make(chan app.JobEvent, 1)
-			_, err = event.Subscribe[app.JobEvent](worker.Events(), event.ListenerOptions{Name: "settlement"}, func(_ context.Context, e app.JobEvent) error {
+			subscription, err := event.Subscribe[app.JobEvent](worker.Events(), event.ListenerOptions{Name: "settlement"}, func(_ context.Context, e app.JobEvent) error {
 				if e.Kind == app.JobEventAcked || e.Kind == app.JobEventDeadLettered {
 					settled <- e
 					cancel()
@@ -159,17 +177,16 @@ func TestEncryptedPersistentQueueRecovery(t *testing.T) {
 			if err := worker.Worker(ctx, app.WorkerOptions{QueueName: "notifications", Concurrency: 1}); err != nil {
 				t.Fatal(err)
 			}
+			if err := subscription.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
 			select {
 			case e := <-settled:
 				if v.dead != (e.Kind == app.JobEventDeadLettered) {
 					t.Fatal(e)
 				}
-			case <-ctx.Done():
-				select {
-				case <-settled:
-				default:
-					t.Fatal("no settlement")
-				}
+			default:
+				t.Fatal("no settlement")
 			}
 			if c.calls.Load() != int64(v.calls) {
 				t.Fatal(c.calls.Load())
@@ -211,11 +228,17 @@ type identityChannel struct {
 	recoveryChannel
 	// ids is owned by the single worker and read after it joins.
 	ids []string
+	// deliveries records immutable IDs, routing metadata and expiry at submission.
+	deliveries []Delivery
+	// snapshots records immutable provider input at submission.
+	snapshots []json.RawMessage
 }
 
 // Deliver records IDs for every actual submission, including recovery duplicates.
 func (c *identityChannel) Deliver(ctx context.Context, d Delivery, p json.RawMessage) error {
 	c.ids = append(c.ids, d.ID)
+	c.deliveries = append(c.deliveries, d)
+	c.snapshots = append(c.snapshots, bytes.Clone(p))
 	return c.recoveryChannel.Deliver(ctx, d, p)
 }
 
@@ -385,5 +408,238 @@ func TestExpiryBetweenWorkerAttempts(t *testing.T) {
 	}
 	if c.calls.Load() != 1 {
 		t.Fatal("expired provider invoked", c.calls.Load())
+	}
+}
+
+// TestEncryptedExplicitRedrive preserves ciphertext, delivery identity and expiry through explicit redrive.
+func TestEncryptedExplicitRedrive(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		t.Run(map[bool]string{false: "live", true: "expired"}[expired], func(t *testing.T) {
+			host, db, q := recoveryHost(t, nil)
+			channel := &identityChannel{recoveryChannel: recoveryChannel{fail: ErrSubmissionUncertain}}
+			now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+			service, err := NewService(Options{Channels: []Channel{channel}, Dispatcher: host, Queue: QueueOptions{Enabled: true}, Clock: func() time.Time { return now }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := host.RegisterJob(service.Jobs()...); err != nil {
+				t.Fatal(err)
+			}
+			report, err := service.Queue(t.Context(), testNotification{[]ChannelID{"recovery"}}, []Recipient{{Routes: Routes{SMS: "SECRET_DESTINATION"}}}, SendOptions{ExpiresAt: now.Add(time.Hour)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var original []byte
+			if err := db.QueryRow("SELECT payload FROM hypercube_queue_messages").Scan(&original); err != nil {
+				t.Fatal(err)
+			}
+			runUntilSettlement(t, host, app.JobEventDeadLettered)
+			var stored []byte
+			var encoding int
+			if err := db.QueryRow("SELECT payload,payload_encoding FROM hypercube_queue_messages").Scan(&stored, &encoding); err != nil {
+				t.Fatal(err)
+			}
+			if encoding != 1 || !bytes.Equal(original, stored) {
+				t.Fatal("dead letter changed ciphertext")
+			}
+			if expired {
+				now = now.Add(2 * time.Hour)
+			}
+			count, err := q.Redrive(t.Context(), "notifications", 1)
+			if err != nil || count != 1 {
+				t.Fatal(count, err)
+			}
+			if err := db.QueryRow("SELECT payload,payload_encoding FROM hypercube_queue_messages").Scan(&stored, &encoding); err != nil {
+				t.Fatal(err)
+			}
+			if encoding != 1 || !bytes.Equal(original, stored) {
+				t.Fatal("redrive changed ciphertext")
+			}
+			runUntilSettlement(t, host, app.JobEventAcked)
+			requireRecoverySnapshot(t, channel, report.Results[0].Delivery)
+			expected := 2
+			if expired {
+				expected = 1
+			}
+			if len(channel.ids) != expected {
+				t.Fatal("unexpected provider call count", len(channel.ids))
+			}
+			for _, id := range channel.ids {
+				if id != report.Results[0].Delivery.ID {
+					t.Fatal("redrive changed delivery ID")
+				}
+			}
+		})
+	}
+}
+
+// runUntilSettlement runs and joins one worker, stopping on the first settlement.
+func runUntilSettlement(t *testing.T, host *app.App, want app.JobEventKind) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	settled := make(chan app.JobEventKind, 1)
+	subscription, err := event.Subscribe[app.JobEvent](host.Events(), event.ListenerOptions{Name: "settlement." + string(want)}, func(_ context.Context, e app.JobEvent) error {
+		switch e.Kind {
+		case app.JobEventAcked, app.JobEventRetried, app.JobEventDeadLettered:
+			settled <- e.Kind
+			cancel()
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = subscription.Close(t.Context()) }()
+	if err := host.Worker(ctx, app.WorkerOptions{QueueName: "notifications", Concurrency: 1}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-settled:
+		if got != want {
+			t.Fatalf("settlement = %s, want %s", got, want)
+		}
+	default:
+		t.Fatal("missing settlement")
+	}
+}
+
+// TestPreSubmissionCancellationRecovery ports the acceptance shutdown reproduction to persistent recovery.
+func TestPreSubmissionCancellationRecovery(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		t.Run(map[bool]string{false: "replacement", true: "expired"}[expired], func(t *testing.T) {
+			host, db, q := recoveryHost(t, nil)
+			channel := &identityChannel{}
+			now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+			var interrupt context.CancelFunc
+			service, err := NewService(Options{Channels: []Channel{channel}, Dispatcher: host, Queue: QueueOptions{Enabled: true, RetryPolicy: fastRetry{}}, Clock: func() time.Time {
+				if interrupt != nil {
+					interrupt()
+				}
+				return now
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := host.RegisterJob(service.Jobs()...); err != nil {
+				t.Fatal(err)
+			}
+			report, err := service.Queue(t.Context(), testNotification{[]ChannelID{"recovery"}}, []Recipient{{Routes: Routes{SMS: "SECRET_DESTINATION"}}}, SendOptions{ExpiresAt: now.Add(time.Hour)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var original []byte
+			if err := db.QueryRow("SELECT payload FROM hypercube_queue_messages").Scan(&original); err != nil {
+				t.Fatal(err)
+			}
+			run, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			interrupt = cancel
+			settled := make(chan app.JobEventKind, 1)
+			sub, err := event.Subscribe[app.JobEvent](host.Events(), event.ListenerOptions{Name: "shutdown"}, func(_ context.Context, e app.JobEvent) error {
+				if e.Kind == app.JobEventRetried || e.Kind == app.JobEventDeadLettered {
+					settled <- e.Kind
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sub.Close(t.Context()) }()
+			if err := host.Worker(run, app.WorkerOptions{QueueName: "notifications", Concurrency: 1}); err != nil {
+				t.Fatal(err)
+			}
+			if err := sub.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-settled:
+				if got != app.JobEventRetried {
+					t.Fatalf("unsubmitted work settled as %s", got)
+				}
+			default:
+				t.Fatal("missing shutdown settlement")
+			}
+			if channel.calls.Load() != 0 {
+				t.Fatal("canceled work reached provider")
+			}
+			stats, err := q.Stats(t.Context(), "notifications")
+			if err != nil || stats.Ready != 1 || stats.Dead != 0 {
+				t.Fatal(stats, err)
+			}
+			var stored []byte
+			var encoding int
+			if err := db.QueryRow("SELECT payload,payload_encoding FROM hypercube_queue_messages").Scan(&stored, &encoding); err != nil {
+				t.Fatal(err)
+			}
+			if encoding != 1 || !bytes.Equal(original, stored) || bytes.Contains(stored, []byte("SECRET_QUEUE_FIXTURE")) {
+				t.Fatal("retry changed encrypted pending work")
+			}
+			interrupt = nil
+			if expired {
+				now = now.Add(2 * time.Hour)
+			}
+			runUntilSettlement(t, host, app.JobEventAcked)
+			requireRecoverySnapshot(t, channel, report.Results[0].Delivery)
+			expected := 1
+			if expired {
+				expected = 0
+			}
+			if len(channel.ids) != expected {
+				t.Fatal("unexpected provider calls", len(channel.ids))
+			}
+			for _, id := range channel.ids {
+				if id != report.Results[0].Delivery.ID {
+					t.Fatal("retry changed delivery ID")
+				}
+			}
+			stats, err = q.Stats(t.Context(), "notifications")
+			if err != nil || stats.Ready != 0 || stats.Dead != 0 || stats.InFlight != 0 {
+				t.Fatal(stats, err)
+			}
+		})
+	}
+}
+
+// TestPreSubmissionContextErrorsRemainRetryable verifies cancellation identity and expired deadlines without submission.
+func TestPreSubmissionContextErrorsRemainRetryable(t *testing.T) {
+	dispatcher := &capturedDispatcher{}
+	channel := &recoveryChannel{}
+	service, err := NewService(Options{Channels: []Channel{channel}, Dispatcher: dispatcher, Queue: QueueOptions{Enabled: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Queue(t.Context(), testNotification{[]ChannelID{"recovery"}}, []Recipient{{}}, SendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	deadline, stop := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer stop()
+	for _, ctx := range []context.Context{canceled, deadline} {
+		err := service.Jobs()[0].Handle(ctx, nil, dispatcher.data)
+		var deliveryErr *DeliveryError
+		if !errors.Is(err, ctx.Err()) || job.IsPermanent(err) || !errors.As(err, &deliveryErr) || deliveryErr.Kind != FailureTransient {
+			t.Fatalf("unsubmitted context failure = %v", err)
+		}
+	}
+	if channel.calls.Load() != 0 {
+		t.Fatal("expired context reached provider")
+	}
+}
+
+// requireRecoverySnapshot checks the original delivery, destination and expiry on every actual submission.
+func requireRecoverySnapshot(t *testing.T, channel *identityChannel, want Delivery) {
+	t.Helper()
+	for i, delivery := range channel.deliveries {
+		if delivery != want {
+			t.Fatal("recovery changed delivery metadata")
+		}
+		if !bytes.Contains(channel.snapshots[i], []byte("SECRET_DESTINATION")) {
+			t.Fatal("recovery changed destination")
+		}
+		if i > 0 && !bytes.Equal(channel.snapshots[0], channel.snapshots[i]) {
+			t.Fatal("redrive changed provider payload")
+		}
 	}
 }

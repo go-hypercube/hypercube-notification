@@ -357,7 +357,8 @@ func (s *Service) execute(ctx context.Context, index int, id ChannelID, encoded 
 	call, cancel := context.WithTimeout(ctx, s.options.Timeout)
 	defer cancel()
 	if err := call.Err(); err != nil {
-		return s.failure(index, d, PhaseDeliver, err, FailurePermanent)
+		// No adapter was invoked, so retrying cannot duplicate a submission.
+		return s.failure(index, d, PhaseDeliver, err, FailureTransient)
 	}
 	c := s.channels[id]
 	if c == nil {
