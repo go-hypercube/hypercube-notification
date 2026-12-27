@@ -57,3 +57,5 @@ Snapshot schema 2 requires `disposition: "deliver"` or `"noop"`. Missing/unknown
 dispositions and other versions are rejected before provider calls. Coordinate
 producer/worker upgrades and recreate version-1 development jobs; no migration or
 automatic replay is provided. Original expiry is checked on every worker attempt.
+
+Shared application cache and queue are optional. Injected resources remain caller-owned. Synchronous delivery needs no shared cache or queue. Queued delivery declares `plugin.QueueRequirer` and preserves `queue.ErrQueueRequired` through readiness errors.

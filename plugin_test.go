@@ -23,7 +23,7 @@ func TestPluginIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	a, err := app.New(&app.Options{Config: cfg, Database: db, DatabaseDialect: database.SQLite, Queue: memoryqueue.New(), Cache: unusedCache{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	a, err := app.New(&app.Options{Config: cfg, Database: db, DatabaseDialect: database.SQLite, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
