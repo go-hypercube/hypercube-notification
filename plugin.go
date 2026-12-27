@@ -111,3 +111,6 @@ var (
 	_ Sender        = (*Service)(nil)
 	_ Store         = (*SQLStore)(nil)
 )
+
+// RequiresQueue declares shared queue use when queued delivery is enabled.
+func (p *Plugin) RequiresQueue() bool { return p.options.Service.Queue.Enabled }
