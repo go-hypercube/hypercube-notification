@@ -82,3 +82,17 @@ func TestMailSnapshot(t *testing.T) {
 		t.Fatal(string(p))
 	}
 }
+
+// TestBuiltInQueuedReadiness requires usable default senders and transports without rendering.
+func TestBuiltInQueuedReadiness(t *testing.T) {
+	for _, channel := range []Channel{
+		&mailChannel{options: MailChannelOptions{Transport: mail.TransportFunc(func(context.Context, mail.Message) error { t.Fatal("mail provider called"); return nil })}},
+		&smsChannel{options: SMSChannelOptions{Transport: sms.TransportFunc(func(context.Context, sms.Message) error { t.Fatal("SMS provider called"); return nil })}},
+		&mailChannel{options: MailChannelOptions{From: mail.Address{Address: "auth@example.com"}}},
+		&smsChannel{options: SMSChannelOptions{From: "+14155550100"}},
+	} {
+		if err := channel.(QueueChannelValidator).ValidateQueuedDelivery(); err == nil {
+			t.Fatal("accepted incomplete default channel")
+		}
+	}
+}

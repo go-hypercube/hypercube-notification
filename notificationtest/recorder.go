@@ -85,3 +85,12 @@ func (r *Recorder) SetErrors(errs ...error) {
 
 // Reset releases recorded content and scripted errors atomically.
 func (r *Recorder) Reset() { r.mu.Lock(); defer r.mu.Unlock(); r.deliveries = nil; r.errors = nil }
+
+// ValidateQueuedDelivery forwards readiness to the wrapped adapter without recording or rendering.
+func (r *Recorder) ValidateQueuedDelivery() error {
+	validator, ok := r.channel.(notification.QueueChannelValidator)
+	if !ok {
+		return notification.ErrInvalidOptions
+	}
+	return validator.ValidateQueuedDelivery()
+}

@@ -70,3 +70,36 @@ func TestRecorderConcurrentUse(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// readyFakeChannel supplies a scripted readiness sentinel without preparation.
+type readyFakeChannel struct {
+	// fakeChannel supplies the base adapter contract.
+	fakeChannel
+	// err is the borrowed readiness outcome.
+	err error
+}
+
+// ValidateQueuedDelivery exposes the wrapped readiness outcome.
+func (c readyFakeChannel) ValidateQueuedDelivery() error { return c.err }
+
+// TestRecorderForwardsReadiness retains channel validation without recording or delivery.
+func TestRecorderForwardsReadiness(t *testing.T) {
+	cause := errors.New("fixture readiness")
+	r, err := NewRecorder(readyFakeChannel{err: cause})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ValidateQueuedDelivery(); !errors.Is(err, cause) {
+		t.Fatal(err)
+	}
+	if len(r.Deliveries()) != 0 {
+		t.Fatal("readiness recorded a delivery")
+	}
+	r, err = NewRecorder(fakeChannel{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ValidateQueuedDelivery(); !errors.Is(err, notification.ErrInvalidOptions) {
+		t.Fatal(err)
+	}
+}

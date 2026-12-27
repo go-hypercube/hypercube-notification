@@ -73,7 +73,8 @@ func TestEncryptedPersistentQueueRecovery(t *testing.T) {
 		failure error
 		calls   int
 		dead    bool
-	}{{"success", nil, 1, false}, {"transient", ErrTransient, 2, false}, {"permanent", ErrRejected, 1, true}, {"uncertain", errors.Join(ErrTransient, ErrSubmissionUncertain), 1, true}} {
+		noop    bool
+	}{{"success", nil, 1, false, false}, {"transient", ErrTransient, 2, false, false}, {"permanent", ErrRejected, 1, true, false}, {"uncertain", errors.Join(ErrTransient, ErrSubmissionUncertain), 1, true, false}, {"noop", nil, 0, false, true}} {
 		t.Run(v.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "queue.sqlite")
 			oldKey := bytes.Repeat([]byte{7}, 32)
@@ -115,7 +116,7 @@ func TestEncryptedPersistentQueueRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			report, err := s.Queue(t.Context(), testNotification{[]ChannelID{"recovery"}}, []Recipient{{}}, SendOptions{})
+			report, err := s.Queue(t.Context(), testNotification{[]ChannelID{"recovery"}}, []Recipient{{}}, SendOptions{Noop: v.noop})
 			if err != nil {
 				t.Fatal(err)
 			}

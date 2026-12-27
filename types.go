@@ -135,6 +135,8 @@ type Options struct {
 
 // SendOptions describes notification sendoptions values.
 type SendOptions struct {
+	// Noop queues a fully prepared snapshot that workers acknowledge without provider submission.
+	Noop bool
 	// ExpiresAt sets delivery expiry.
 	ExpiresAt time.Time
 	// Dispatch sets delay and visibility for queued delivery.
@@ -350,4 +352,10 @@ type SlackNotification interface {
 // OnDemand constructs a recipient without a persistent identity.
 func OnDemand(routes Routes, locale string) Recipient {
 	return Recipient{Routes: routes, Locale: locale}
+}
+
+// QueueChannelValidator validates default senders and transports without rendering or I/O.
+type QueueChannelValidator interface {
+	// ValidateQueuedDelivery checks that queued content can use this channel.
+	ValidateQueuedDelivery() error
 }
