@@ -15,7 +15,6 @@ import (
 
 	"github.com/go-hypercube/go-hypercube/app"
 	"github.com/go-hypercube/go-hypercube/cache"
-	"github.com/go-hypercube/go-hypercube/config"
 	"github.com/go-hypercube/go-hypercube/database"
 	"github.com/go-hypercube/go-hypercube/event"
 	"github.com/go-hypercube/go-hypercube/job"
@@ -116,8 +115,8 @@ func TestEncryptedPersistentQueueRecovery(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				cfg, _ := config.NewEnvConfigFromString("")
-				a, err := app.New(&app.Options{Config: cfg, Database: db, DatabaseDialect: database.SQLite, Queue: q, Cache: unusedCache{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), JobPayloadEncryption: protector})
+
+				a, err := app.New(&app.Options{Database: db, DatabaseDialect: database.SQLite, Queue: q, Cache: unusedCache{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), JobPayloadEncryption: protector})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -264,8 +263,8 @@ func recoveryHost(t *testing.T, wrap func(queue.Queue) queue.Queue) (*app.App, *
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, _ := config.NewEnvConfigFromString("")
-	a, err := app.New(&app.Options{Config: cfg, Database: db, DatabaseDialect: database.SQLite, Queue: transport, Cache: unusedCache{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), JobPayloadEncryption: protector})
+
+	a, err := app.New(&app.Options{Database: db, DatabaseDialect: database.SQLite, Queue: transport, Cache: unusedCache{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), JobPayloadEncryption: protector})
 	if err != nil {
 		t.Fatal(err)
 	}

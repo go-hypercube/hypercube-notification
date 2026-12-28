@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/go-hypercube/go-hypercube/app"
-	"github.com/go-hypercube/go-hypercube/config"
 	"github.com/go-hypercube/go-hypercube/database"
 	"github.com/go-hypercube/go-hypercube/job/payload"
 	memoryqueue "github.com/go-hypercube/hypercube-queue-memory"
@@ -17,13 +16,12 @@ import (
 
 // TestPluginIntegration proves service/store binding, default migrations and no auth dependency.
 func TestPluginIntegration(t *testing.T) {
-	cfg, _ := config.NewEnvConfigFromString("")
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	a, err := app.New(&app.Options{Config: cfg, Database: db, DatabaseDialect: database.SQLite, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	a, err := app.New(&app.Options{Database: db, DatabaseDialect: database.SQLite, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,10 +56,9 @@ func TestPluginIntegration(t *testing.T) {
 
 // TestProtectedJobRegistrationRequiresKeys proves core rejects unprotected standalone registration.
 func TestProtectedJobRegistrationRequiresKeys(t *testing.T) {
-	cfg, _ := config.NewEnvConfigFromString("")
 	db, _ := sql.Open("sqlite3", ":memory:")
 	defer func() { _ = db.Close() }()
-	a, err := app.New(&app.Options{Config: cfg, Database: db, DatabaseDialect: database.SQLite, Queue: memoryqueue.New(), Cache: unusedCache{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	a, err := app.New(&app.Options{Database: db, DatabaseDialect: database.SQLite, Queue: memoryqueue.New(), Cache: unusedCache{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

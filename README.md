@@ -24,7 +24,7 @@ Insertion verifies a fingerprint without overwriting immutable content or read s
 
 Slack captures secret webhook URLs in encrypted snapshots and exposes only text, blocks and thread timestamp, following [Slack's incoming-webhook contract](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/). Its client disables redirects, permits Slack HTTPS hosts only, and bounds response inspection to 32 KiB. Production observations and printable aggregate errors exclude destinations, content and provider errors. Diagnostic causes remain available through `errors.Is`/`errors.As`; do not log unwrapped causes indiscriminately. `notificationtest.Recorder` intentionally retains independent prepared payload copies for tests and records failures too.
 
-Configuration reads only explicit `NOTIFICATION_TIMEOUT`, `NOTIFICATION_MAX_SNAPSHOT_BYTES`, `NOTIFICATION_QUEUE_ENABLED`, `NOTIFICATION_QUEUE_NAME`, and `NOTIFICATION_VISIBILITY_TIMEOUT`; typed options supply dependencies, channel queues and retry policy. Missing settings preserve defaults/base values, and invalid explicit settings fail.
+Start from `DefaultOptions()`. `Timeout` defaults to 10s, `MaxSnapshotBytes` to 32 MiB, and queue visibility to 2m with queue name `notifications`. Queues are disabled until `Queue.Enabled` is set. Supply channels, dispatchers, stores, queues, and retry policies explicitly; their owners control cleanup. Invalid durations, limits, names, and missing required dependencies fail construction.
 
 ## Auth seam
 

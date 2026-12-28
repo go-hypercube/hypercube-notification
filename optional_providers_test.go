@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/go-hypercube/go-hypercube/app"
-	"github.com/go-hypercube/go-hypercube/config"
 	"github.com/go-hypercube/go-hypercube/job"
 	"github.com/go-hypercube/go-hypercube/queue"
 )
@@ -16,11 +15,7 @@ import (
 // TestOptionalQueueIntegration covers synchronous delivery and declared queued startup requirements.
 func TestOptionalQueueIntegration(t *testing.T) {
 	for _, queued := range []bool{false, true} {
-		cfg, err := config.NewEnvConfigFromString("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		a, err := app.New(&app.Options{Config: cfg, Logger: slog.Default()})
+		a, err := app.New(&app.Options{Logger: slog.Default()})
 		if err != nil {
 			t.Fatal(err)
 		}
