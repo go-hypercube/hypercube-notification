@@ -59,3 +59,10 @@ producer/worker upgrades and recreate version-1 development jobs; no migration o
 automatic replay is provided. Original expiry is checked on every worker attempt.
 
 Shared application cache and queue are optional. Injected resources remain caller-owned. Synchronous delivery needs no shared cache or queue. Queued delivery declares `plugin.QueueRequirer` and preserves `queue.ErrQueueRequired` through readiness errors.
+
+The core application and job testing helpers are demonstrated by
+[`TestTestingHelpersNotificationIsolation`](testing_helpers_test.go). It starts
+the real notification plugin through `apptest`, wraps the mail adapter with
+`notificationtest.Recorder` for immediate delivery, and checks encrypted queued
+submissions through `Harness.Jobs`. No worker starts and no production transport
+runs. Parallel cases retain their own notification content and dispatch history.
