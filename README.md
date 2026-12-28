@@ -66,3 +66,6 @@ the real notification plugin through `apptest`, wraps the mail adapter with
 `notificationtest.Recorder` for immediate delivery, and checks encrypted queued
 submissions through `Harness.Jobs`. No worker starts and no production transport
 runs. Parallel cases retain their own notification content and dispatch history.
+
+Local CI compatibility: run `make ci-check` before pushing changes. See
+[local CI checks](docs/local-ci.md) for prerequisites, full tests, and logs.
