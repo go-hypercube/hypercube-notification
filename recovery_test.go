@@ -98,7 +98,7 @@ func TestEncryptedPersistentQueueRecovery(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				q, err := sqlqueue.New(db, sqlqueue.SQLite, sqlqueue.WithPollingTimeout(0))
+				q, err := sqlqueue.New(db, database.SQLite, sqlqueue.WithPollingTimeout(0))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -248,7 +248,7 @@ func recoveryHost(t *testing.T, wrap func(queue.Queue) queue.Queue) (*app.App, *
 	if err != nil {
 		t.Fatal(err)
 	}
-	q, err := sqlqueue.New(db, sqlqueue.SQLite, sqlqueue.WithPollingTimeout(0))
+	q, err := sqlqueue.New(db, database.SQLite, sqlqueue.WithPollingTimeout(0))
 	if err != nil {
 		t.Fatal(err)
 	}
