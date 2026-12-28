@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	filippo.io/edwards25519 v1.1.0 // indirect
 	github.com/go-co-op/gocron/v2 v2.22.0 // indirect
+	github.com/go-hypercube/hypercube-cache-memory v0.1.1-0.20261228102121-4894a570f2d4 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.4 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
