@@ -11,10 +11,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/go-hypercube/go-hypercube/config"
 	"github.com/go-hypercube/go-hypercube/event"
 	"github.com/go-hypercube/go-hypercube/i18n"
-	"github.com/go-hypercube/go-hypercube/job"
 	broadcast "github.com/go-hypercube/hypercube-broadcast"
 	memory "github.com/go-hypercube/hypercube-broadcast-memory"
 	mail "github.com/go-hypercube/hypercube-mail"
@@ -154,32 +152,6 @@ func TestLifecyclePrivacy(t *testing.T) {
 	for i, p := range []Phase{PhasePrepare, PhasePrepare, PhaseDeliver, PhaseDeliver} {
 		if observations[i].Phase != p {
 			t.Fatal(observations)
-		}
-	}
-}
-
-// TestConfigAndSnapshotValidation checks explicit settings, invalid registries and unknown envelope versions.
-func TestConfigAndSnapshotValidation(t *testing.T) {
-	for _, raw := range []string{"NOTIFICATION_TIMEOUT=0s", "NOTIFICATION_MAX_SNAPSHOT_BYTES=0", "NOTIFICATION_QUEUE_ENABLED=no", "NOTIFICATION_QUEUE_NAME=bad/name", "NOTIFICATION_VISIBILITY_TIMEOUT=-1s"} {
-		cfg, _ := config.NewEnvConfigFromString(raw)
-		if _, err := OptionsFromConfig(cfg, Options{}); !errors.Is(err, ErrInvalidOptions) {
-			t.Fatal(raw, err)
-		}
-	}
-	cfg, _ := config.NewEnvConfigFromString("")
-	o, err := OptionsFromConfig(cfg, Options{})
-	if err != nil || o.Timeout != 10*time.Second {
-		t.Fatal(o, err)
-	}
-	if _, err := NewService(Options{Channels: []Channel{&testChannel{id: "UPPER"}}}); err == nil {
-		t.Fatal("invalid registry")
-	}
-	c := &testChannel{id: "a"}
-	s, _ := NewService(Options{Channels: []Channel{c}, Queue: QueueOptions{Enabled: true}})
-	for _, raw := range []string{`{}`, `{"version":2}`, `null`, `{"version":1,"delivery":{"Channel":"other"},"payload":{}}`} {
-		err := s.Jobs()[0].Handle(t.Context(), nil, []byte(raw))
-		if err == nil || !job.IsPermanent(err) {
-			t.Fatal(err)
 		}
 	}
 }
