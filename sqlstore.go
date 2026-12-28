@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -112,22 +111,6 @@ func fingerprint(i Item) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// query replaces private question-mark placeholders for PostgreSQL.
-func (s *SQLStore) query(q string) string {
-	if s.dialect != database.Postgres {
-		return q
-	}
-	parts := strings.Split(q, "?")
-	var b strings.Builder
-	for i, part := range parts {
-		if i > 0 {
-			b.WriteString(s.dialect.Placeholder(i))
-		}
-		b.WriteString(part)
-	}
-	return b.String()
-}
-
 // joinRejected marks an immutable or validation failure as permanent.
 func joinRejected(err error) error { return channelFailure(ErrRejected, err) }
 
@@ -160,11 +143,11 @@ func (s *SQLStore) Insert(ctx context.Context, i Item) error {
 	if len(i.Data) > 0 {
 		data = string(i.Data)
 	}
-	if _, err := s.db.ExecContext(ctx, s.query(q), i.ID, i.NotificationID, i.Recipient.Kind, i.Recipient.ID, i.Type, i.Locale, data, sqltime.Value(s.dialect, i.CreatedAt), hash); err != nil {
+	if _, err := s.db.ExecContext(ctx, s.dialect.Bind(q), i.ID, i.NotificationID, i.Recipient.Kind, i.Recipient.ID, i.Type, i.Locale, data, sqltime.Value(s.dialect, i.CreatedAt), hash); err != nil {
 		return fmt.Errorf("notification inbox insert: %w", err)
 	}
 	var existing string
-	if err := s.db.QueryRowContext(ctx, s.query("SELECT fingerprint FROM notification_inbox WHERE id=?"), i.ID).Scan(&existing); err != nil {
+	if err := s.db.QueryRowContext(ctx, s.dialect.Bind("SELECT fingerprint FROM notification_inbox WHERE id=?"), i.ID).Scan(&existing); err != nil {
 		return fmt.Errorf("notification inbox verify: %w", err)
 	}
 	if existing != hash {
@@ -206,7 +189,7 @@ func (s *SQLStore) Get(ctx context.Context, k RecipientKey, id string) (Item, er
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.options.Timeout)
 	defer cancel()
-	i, err := scanItem(s.db.QueryRowContext(ctx, s.query("SELECT "+itemColumns+" FROM notification_inbox WHERE recipient_kind=? AND recipient_id=? AND id=? AND deleted_at IS NULL"), k.Kind, k.ID, id))
+	i, err := scanItem(s.db.QueryRowContext(ctx, s.dialect.Bind("SELECT "+itemColumns+" FROM notification_inbox WHERE recipient_kind=? AND recipient_id=? AND id=? AND deleted_at IS NULL"), k.Kind, k.ID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
@@ -272,7 +255,7 @@ func (s *SQLStore) List(ctx context.Context, k RecipientKey, o ListOptions) (Pag
 	args = append(args, o.Limit+1)
 	ctx, cancel := context.WithTimeout(ctx, s.options.Timeout)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, s.query(q), args...)
+	rows, err := s.db.QueryContext(ctx, s.dialect.Bind(q), args...)
 	if err != nil {
 		return Page{}, fmt.Errorf("notification inbox list: %w", err)
 	}
@@ -308,7 +291,7 @@ func (s *SQLStore) UnreadCount(ctx context.Context, k RecipientKey) (int64, erro
 	ctx, cancel := context.WithTimeout(ctx, s.options.Timeout)
 	defer cancel()
 	var n int64
-	err := s.db.QueryRowContext(ctx, s.query("SELECT COUNT(*) FROM notification_inbox WHERE recipient_kind=? AND recipient_id=? AND deleted_at IS NULL AND read_at IS NULL"), k.Kind, k.ID).Scan(&n)
+	err := s.db.QueryRowContext(ctx, s.dialect.Bind("SELECT COUNT(*) FROM notification_inbox WHERE recipient_kind=? AND recipient_id=? AND deleted_at IS NULL AND read_at IS NULL"), k.Kind, k.ID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("notification inbox count: %w", err)
 	}
@@ -327,7 +310,7 @@ func (s *SQLStore) mutate(ctx context.Context, k RecipientKey, id, set string, a
 		q += " AND deleted_at IS NULL"
 	}
 	args = append(args, k.Kind, k.ID, id)
-	res, err := s.db.ExecContext(ctx, s.query(q), args...)
+	res, err := s.db.ExecContext(ctx, s.dialect.Bind(q), args...)
 	if err != nil {
 		return fmt.Errorf("notification inbox update: %w", err)
 	}
@@ -343,7 +326,7 @@ func (s *SQLStore) mutate(ctx context.Context, k RecipientKey, id, set string, a
 		q += " AND deleted_at IS NULL"
 	}
 	var found string
-	err = s.db.QueryRowContext(ctx, s.query(q), k.Kind, k.ID, id).Scan(&found)
+	err = s.db.QueryRowContext(ctx, s.dialect.Bind(q), k.Kind, k.ID, id).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -375,7 +358,7 @@ func (s *SQLStore) MarkAllRead(ctx context.Context, k RecipientKey) (int64, erro
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.options.Timeout)
 	defer cancel()
-	res, err := s.db.ExecContext(ctx, s.query("UPDATE notification_inbox SET read_at=? WHERE recipient_kind=? AND recipient_id=? AND deleted_at IS NULL AND read_at IS NULL"), sqltime.Value(s.dialect, s.options.Clock()), k.Kind, k.ID)
+	res, err := s.db.ExecContext(ctx, s.dialect.Bind("UPDATE notification_inbox SET read_at=? WHERE recipient_kind=? AND recipient_id=? AND deleted_at IS NULL AND read_at IS NULL"), sqltime.Value(s.dialect, s.options.Clock()), k.Kind, k.ID)
 	if err != nil {
 		return 0, fmt.Errorf("notification inbox mark all: %w", err)
 	}
