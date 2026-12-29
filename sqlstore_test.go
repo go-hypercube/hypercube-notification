@@ -62,6 +62,7 @@ func TestStoreConformance(t *testing.T) {
 // runStoreConformance proves shared persistence, ordering, tombstone and recipient semantics.
 func runStoreConformance(t *testing.T, db *sql.DB, d database.Dialect) {
 	t.Helper()
+	assertNumericPrimaryKeys(t, db, d, "notification_inbox")
 	now := time.Date(2030, 1, 2, 3, 4, 5, 123456000, time.UTC)
 	s, err := NewSQLStore(db, d, SQLStoreOptions{Clock: func() time.Time { return now }})
 	if err != nil {
