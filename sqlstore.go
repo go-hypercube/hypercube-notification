@@ -67,6 +67,7 @@ func Migrations(d database.Dialect) ([]*migration.Migration, error) {
 	data := "JSONB"
 	suffix := ""
 	if d == database.MySQL {
+		id = "VARBINARY(36)"
 		kind = "VARBINARY(64)"
 		recipient = "VARBINARY(255)"
 		data = "JSON"
@@ -79,8 +80,8 @@ func Migrations(d database.Dialect) ([]*migration.Migration, error) {
 		data = "TEXT CHECK(data IS NULL OR json_valid(data))"
 	}
 	timestamp := sqltime.Type(d)
-	query := fmt.Sprintf(`CREATE TABLE notification_inbox (id %s PRIMARY KEY, notification_id %s NOT NULL, recipient_kind %s NOT NULL, recipient_id %s NOT NULL, notification_type VARCHAR(128) NOT NULL, locale VARCHAR(255) NOT NULL, data %s NULL, created_at %s NOT NULL, read_at %s NULL, deleted_at %s NULL, fingerprint VARCHAR(64) NOT NULL)%s`, id, id, kind, recipient, data, timestamp, timestamp, timestamp, suffix)
-	return []*migration.Migration{{MigrationName: "001_notification_inbox", Up: []string{query, "CREATE INDEX notification_inbox_listing ON notification_inbox (recipient_kind, recipient_id, deleted_at, created_at, id)", "CREATE INDEX notification_inbox_unread ON notification_inbox (recipient_kind, recipient_id, deleted_at, read_at)"}, Down: []string{"DROP TABLE notification_inbox"}}}, nil
+	query := fmt.Sprintf(`CREATE TABLE notification_inbox (id %s, public_id %s NOT NULL UNIQUE, notification_id %s NOT NULL, recipient_kind %s NOT NULL, recipient_id %s NOT NULL, notification_type VARCHAR(128) NOT NULL, locale VARCHAR(255) NOT NULL, data %s NULL, created_at %s NOT NULL, read_at %s NULL, deleted_at %s NULL, fingerprint VARCHAR(64) NOT NULL)%s`, generatedPrimaryKey(d), id, id, kind, recipient, data, timestamp, timestamp, timestamp, suffix)
+	return []*migration.Migration{{MigrationName: "001_notification_inbox", Up: []string{query, "CREATE INDEX notification_inbox_listing ON notification_inbox (recipient_kind, recipient_id, deleted_at, created_at, public_id)", "CREATE INDEX notification_inbox_unread ON notification_inbox (recipient_kind, recipient_id, deleted_at, read_at)"}, Down: []string{"DROP TABLE notification_inbox"}}}, nil
 }
 
 // validateItem checks immutable input and requires an initially unread complete owner.
@@ -133,11 +134,11 @@ func (s *SQLStore) Insert(ctx context.Context, i Item) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.options.Timeout)
 	defer cancel()
-	q := "INSERT INTO notification_inbox (id,notification_id,recipient_kind,recipient_id,notification_type,locale,data,created_at,fingerprint) VALUES (?,?,?,?,?,?,?,?,?)"
+	q := "INSERT INTO notification_inbox (public_id,notification_id,recipient_kind,recipient_id,notification_type,locale,data,created_at,fingerprint) VALUES (?,?,?,?,?,?,?,?,?)"
 	if s.dialect == database.MySQL {
-		q += " ON DUPLICATE KEY UPDATE id=id"
+		q += " ON DUPLICATE KEY UPDATE public_id=public_id"
 	} else {
-		q += " ON CONFLICT (id) DO NOTHING"
+		q += " ON CONFLICT (public_id) DO NOTHING"
 	}
 	var data any
 	if len(i.Data) > 0 {
@@ -147,7 +148,7 @@ func (s *SQLStore) Insert(ctx context.Context, i Item) error {
 		return fmt.Errorf("notification inbox insert: %w", err)
 	}
 	var existing string
-	if err := s.db.QueryRowContext(ctx, s.dialect.Bind("SELECT fingerprint FROM notification_inbox WHERE id=?"), i.ID).Scan(&existing); err != nil {
+	if err := s.db.QueryRowContext(ctx, s.dialect.Bind("SELECT fingerprint FROM notification_inbox WHERE public_id=?"), i.ID).Scan(&existing); err != nil {
 		return fmt.Errorf("notification inbox verify: %w", err)
 	}
 	if existing != hash {
@@ -165,7 +166,7 @@ func owner(k RecipientKey) error {
 }
 
 // itemColumns contains the complete visible inbox projection.
-const itemColumns = "id,notification_id,recipient_kind,recipient_id,notification_type,locale,data,created_at,read_at"
+const itemColumns = "public_id,notification_id,recipient_kind,recipient_id,notification_type,locale,data,created_at,read_at"
 
 // rowScanner abstracts rows and single rows without retaining borrowed buffers.
 type rowScanner interface {
@@ -189,7 +190,7 @@ func (s *SQLStore) Get(ctx context.Context, k RecipientKey, id string) (Item, er
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.options.Timeout)
 	defer cancel()
-	i, err := scanItem(s.db.QueryRowContext(ctx, s.dialect.Bind("SELECT "+itemColumns+" FROM notification_inbox WHERE recipient_kind=? AND recipient_id=? AND id=? AND deleted_at IS NULL"), k.Kind, k.ID, id))
+	i, err := scanItem(s.db.QueryRowContext(ctx, s.dialect.Bind("SELECT "+itemColumns+" FROM notification_inbox WHERE recipient_kind=? AND recipient_id=? AND public_id=? AND deleted_at IS NULL"), k.Kind, k.ID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
@@ -247,11 +248,11 @@ func (s *SQLStore) List(ctx context.Context, k RecipientKey, o ListOptions) (Pag
 		if err != nil || json.Unmarshal(raw, &c) != nil || c.Version != 1 || c.Recipient != k || c.Read != o.Read || c.CreatedAt.IsZero() || safeID(c.ID) == "invalid" {
 			return Page{}, ErrInvalidCursor
 		}
-		q += " AND (created_at < ? OR (created_at = ? AND id < ?))"
+		q += " AND (created_at < ? OR (created_at = ? AND public_id < ?))"
 		v := sqltime.Value(s.dialect, c.CreatedAt)
 		args = append(args, v, v, c.ID)
 	}
-	q += " ORDER BY created_at DESC,id DESC LIMIT ?"
+	q += " ORDER BY created_at DESC,public_id DESC LIMIT ?"
 	args = append(args, o.Limit+1)
 	ctx, cancel := context.WithTimeout(ctx, s.options.Timeout)
 	defer cancel()
@@ -305,7 +306,7 @@ func (s *SQLStore) mutate(ctx context.Context, k RecipientKey, id, set string, a
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.options.Timeout)
 	defer cancel()
-	q := "UPDATE notification_inbox SET " + set + " WHERE recipient_kind=? AND recipient_id=? AND id=?"
+	q := "UPDATE notification_inbox SET " + set + " WHERE recipient_kind=? AND recipient_id=? AND public_id=?"
 	if !deleted {
 		q += " AND deleted_at IS NULL"
 	}
@@ -321,7 +322,7 @@ func (s *SQLStore) mutate(ctx context.Context, k RecipientKey, id, set string, a
 	if n > 0 {
 		return nil
 	}
-	q = "SELECT id FROM notification_inbox WHERE recipient_kind=? AND recipient_id=? AND id=?"
+	q = "SELECT public_id FROM notification_inbox WHERE recipient_kind=? AND recipient_id=? AND public_id=?"
 	if !deleted {
 		q += " AND deleted_at IS NULL"
 	}
