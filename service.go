@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-hypercube/go-hypercube/database/sqltime"
@@ -228,6 +229,7 @@ func (s *Service) expired(d Delivery) bool {
 
 // attempt renders one independent snapshot before either execution path consumes it.
 func (s *Service) attempt(ctx context.Context, n Notification, r Recipient, index int, d Delivery, o SendOptions, queued bool) (result Result) {
+	ctx = deliveryContext(ctx, d.ID)
 	result = Result{RecipientIndex: index, Delivery: d, Phase: PhasePrepare}
 	s.observe(ctx, result, event.Started)
 	preparing := true
@@ -341,6 +343,7 @@ func (s *Service) execute(ctx context.Context, index int, id ChannelID, encoded 
 		return s.failure(index, Delivery{}, PhaseDeliver, ErrInvalidSnapshot, FailurePermanent)
 	}
 	d := snap.Delivery
+	ctx = deliveryContext(ctx, d.ID)
 	result = Result{RecipientIndex: index, Delivery: d, Phase: PhaseDeliver}
 	s.observe(ctx, result, event.Started)
 	defer func() { s.observe(ctx, result, event.Completed) }()
@@ -394,6 +397,9 @@ func (s *Service) observe(ctx context.Context, r Result, status event.Status) {
 		status = event.Failed
 	}
 	e := LifecycleEvent{Operation: event.Operation{ID: r.Delivery.ID, Action: "notification", Status: status}, NotificationID: r.Delivery.NotificationID, DeliveryID: r.Delivery.ID, Type: r.Delivery.Type, Channel: r.Delivery.Channel, Phase: r.Phase, DeliveryStatus: r.Status, Reason: r.Reason}
+	if at, ok := ctx.Value(deliveryStartedKey{}).(time.Time); ok && status != event.Started {
+		e.Operation.Duration = time.Since(at)
+	}
 	if r.Error != nil {
 		e.Failure = r.Error.Kind
 	}
