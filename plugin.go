@@ -56,6 +56,9 @@ func (p *Plugin) Register(ctx context.Context, a *plugin.App) (*plugin.Registrat
 		return nil, ErrInvalidOptions
 	}
 	o := p.options.Service
+	if o.Instrumentation == nil {
+		o.Instrumentation = a.Instrumentation()
+	}
 	if o.Translator == nil {
 		o.Translator = a.Translator()
 	}
