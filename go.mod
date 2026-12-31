@@ -6,7 +6,7 @@ require (
 	filippo.io/edwards25519 v1.1.0 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
 	github.com/go-co-op/gocron/v2 v2.22.0 // indirect
-	github.com/go-hypercube/hypercube-cache-memory v0.1.1-0.20261228102121-4894a570f2d4 // indirect
+	github.com/go-hypercube/hypercube-cache-memory v0.2.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.4 // indirect
 	github.com/go-playground/locales v0.14.2 // indirect
 	github.com/go-playground/universal-translator v0.18.2 // indirect
@@ -51,13 +51,13 @@ replace github.com/go-hypercube/hypercube-queue-sql => ../hypercube-queue-sql
 replace github.com/go-hypercube/hypercube-broadcast-memory => ../hypercube-broadcast-memory
 
 require (
-	github.com/go-hypercube/go-hypercube v0.0.0
-	github.com/go-hypercube/hypercube-broadcast v0.0.0
-	github.com/go-hypercube/hypercube-broadcast-memory v0.0.0
-	github.com/go-hypercube/hypercube-mail v0.0.0-20261229160514-ea28020f375e
+	github.com/go-hypercube/go-hypercube v0.0.0-20261230120421-330120d09b00
+	github.com/go-hypercube/hypercube-broadcast v0.2.2-0.20261230120639-c1aa62cfa069
+	github.com/go-hypercube/hypercube-broadcast-memory v0.1.1-0.20261230120639-a7488ff5f824
+	github.com/go-hypercube/hypercube-mail v0.3.1-0.20261230120640-8539b164dbb9
 	github.com/go-hypercube/hypercube-queue-memory v0.0.0-20261003003617-851cf943d034
 	github.com/go-hypercube/hypercube-queue-sql v0.0.0
-	github.com/go-hypercube/hypercube-sms v0.0.0-20261229160729-d2e28544f47d
+	github.com/go-hypercube/hypercube-sms v0.3.1-0.20261230120641-34a64f44790c
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0

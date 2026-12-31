@@ -13,6 +13,7 @@ import (
 	"github.com/go-hypercube/go-hypercube/event"
 	"github.com/go-hypercube/go-hypercube/i18n"
 	"github.com/go-hypercube/go-hypercube/job"
+	"github.com/go-hypercube/go-hypercube/observe"
 	"github.com/google/uuid"
 )
 
@@ -97,7 +98,10 @@ func validRecipientKey(k RecipientKey) bool {
 }
 
 // Send chooses explicit queueing only when the notification requests it.
-func (s *Service) Send(ctx context.Context, n Notification, r []Recipient, o SendOptions) (Report, error) {
+func (s *Service) Send(ctx context.Context, n Notification, r []Recipient, o SendOptions) (telemetryResult0 Report, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "Send")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if !nilValue(n) {
 		if q, ok := n.(Queueable); ok && q.ShouldQueue() {
 			return s.Queue(ctx, n, r, o)
@@ -107,7 +111,10 @@ func (s *Service) Send(ctx context.Context, n Notification, r []Recipient, o Sen
 }
 
 // SendNow prepares and synchronously attempts every selected pair once.
-func (s *Service) SendNow(ctx context.Context, n Notification, r []Recipient, o SendOptions) (Report, error) {
+func (s *Service) SendNow(ctx context.Context, n Notification, r []Recipient, o SendOptions) (telemetryResult0 Report, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "SendNow")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	if o.Noop {
 		return Report{}, ErrInvalidOptions
 	}
@@ -115,7 +122,10 @@ func (s *Service) SendNow(ctx context.Context, n Notification, r []Recipient, o 
 }
 
 // Queue prepares synchronously and dispatches one encrypted job per eligible pair.
-func (s *Service) Queue(ctx context.Context, n Notification, r []Recipient, o SendOptions) (Report, error) {
+func (s *Service) Queue(ctx context.Context, n Notification, r []Recipient, o SendOptions) (telemetryResult0 Report, telemetryResult1 error) {
+	ctx, telemetryFinish := s.beginTelemetry(ctx, "Queue")
+	defer telemetryFinish(&telemetryResult1, nil)
+
 	return s.send(ctx, n, r, o, true)
 }
 
@@ -230,6 +240,8 @@ func (s *Service) expired(d Delivery) bool {
 // attempt renders one independent snapshot before either execution path consumes it.
 func (s *Service) attempt(ctx context.Context, n Notification, r Recipient, index int, d Delivery, o SendOptions, queued bool) (result Result) {
 	ctx = deliveryContext(ctx, d.ID)
+	ctx, phaseScope := observe.Start(ctx, s.options.Instrumentation, observe.Operation{Component: "notification", Name: "prepare", Kind: observe.KindInternal})
+	defer func() { phaseScope.End(telemetryPhaseResult(result)) }()
 	result = Result{RecipientIndex: index, Delivery: d, Phase: PhasePrepare}
 	s.observe(ctx, result, event.Started)
 	preparing := true
@@ -310,9 +322,11 @@ func (s *Service) attempt(ctx context.Context, n Notification, r Recipient, inde
 		return s.failure(index, d, PhasePrepare, ErrSnapshotTooLarge, FailurePermanent)
 	}
 	s.observe(ctx, result, event.Completed)
+	phaseScope.End(observe.Result{Outcome: observe.OutcomeSuccess})
 	preparing = false
 	if queued {
 		result.Phase = PhaseEnqueue
+		ctx, phaseScope = observe.Start(ctx, s.options.Instrumentation, observe.Operation{Component: "notification", Name: "enqueue", Kind: observe.KindProducer, Queue: s.options.Queue.QueueName})
 		s.observe(ctx, result, event.Started)
 		call, stop := context.WithTimeout(ctx, s.options.Timeout)
 		defer stop()
@@ -338,6 +352,8 @@ func (s *Service) attempt(ctx context.Context, n Notification, r Recipient, inde
 
 // execute validates serialized envelopes identically for immediate calls and workers.
 func (s *Service) execute(ctx context.Context, index int, id ChannelID, encoded []byte) (result Result) {
+	ctx, scope := observe.Start(ctx, s.options.Instrumentation, observe.Operation{Component: "notification", Name: "deliver", Kind: observe.KindInternal})
+	defer func() { scope.End(telemetryPhaseResult(result)) }()
 	var snap snapshot
 	if len(encoded) > s.options.MaxSnapshotBytes || !utf8.Valid(encoded) || json.Unmarshal(encoded, &snap) != nil || snap.Version != 2 || (snap.Disposition != "deliver" && snap.Disposition != "noop") || snap.Delivery.Channel != id || safeID(snap.Delivery.ID) == "invalid" || safeID(snap.Delivery.NotificationID) == "invalid" || !validName(snap.Delivery.Type, 128) || !validRecipientKey(snap.Delivery.Recipient) || snap.Delivery.CreatedAt.IsZero() || !json.Valid(snap.Payload) {
 		return s.failure(index, Delivery{}, PhaseDeliver, ErrInvalidSnapshot, FailurePermanent)

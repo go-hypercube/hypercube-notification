@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/go-hypercube/go-hypercube/observe"
+
 	"github.com/go-hypercube/go-hypercube/event"
 	"github.com/go-hypercube/go-hypercube/i18n"
 	"github.com/go-hypercube/go-hypercube/job"
@@ -115,6 +117,8 @@ type QueueOptions struct {
 
 // Options describes notification options values.
 type Options struct {
+	// Instrumentation receives value-only operation telemetry; nil disables standalone observation.
+	Instrumentation observe.Instrumentation
 	// Channels contains unique replaceable adapters.
 	Channels []Channel
 	// Dispatcher is borrowed for encrypted queued dispatch.
